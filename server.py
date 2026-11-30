@@ -1,5 +1,6 @@
 import asyncio
 import random
+from pathlib import Path
 
 from contextlib import asynccontextmanager
 
@@ -220,4 +221,13 @@ async def ws_endpoint(websocket: WebSocket):
                 reset_round()
 
 
-app.mount("/", StaticFiles(directory="static", html=True), name="static")
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+
+app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("server:app", host="0.0.0.0", port=3000)

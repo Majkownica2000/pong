@@ -8,11 +8,13 @@
   #wrap { display: flex; justify-content: center; align-items: center; height: 100%; }
   canvas { background: #000; border: 2px solid #fff; }
   #info { position: fixed; top: 8px; left: 8px; font-size: 14px; opacity: 0.7; }
+  #status { position: fixed; bottom: 8px; left: 8px; font-size: 14px; color: #ff5555; }
 </style>
 </head>
 <body>
 <div id="wrap"><canvas id="game" width="800" height="600"></canvas></div>
 <div id="info">W/S nebo šipky nahoru/dolů</div>
+<div id="status"></div>
 <script>
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -22,22 +24,72 @@ let state = null;
 let myRole = 0;
 const keys = { up: false, down: false };
 
-const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-const socket = new WebSocket(proto + '://' + location.host + '/ws');
+const statusEl = document.getElementById('status');
+function setStatus(text) { if (statusEl) statusEl.textContent = text; }
 
-socket.onmessage = (e) => {
-  let msg;
-  try { msg = JSON.parse(e.data); } catch (err) { return; }
-  if (msg.type === 'welcome') {
-    myRole = msg.player;
-  } else if (msg.type === 'state') {
-    state = msg;
+let socket = null;
+let reconnectTimer = null;
+let reconnectDelay = 1000;
+
+function wsUrl() {
+  if (location.protocol === 'file:') {
+    return 'ws://127.0.0.1:3000/ws';
   }
-};
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  return proto + '://' + location.host + '/ws';
+}
+
+function connect() {
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  setStatus('Připojování…');
+  try {
+    socket = new WebSocket(wsUrl());
+  } catch (err) {
+    setStatus('Chyba WebSocket: ' + err.message);
+    scheduleReconnect();
+    return;
+  }
+
+  socket.onopen = () => {
+    reconnectDelay = 1000;
+    setStatus('');
+  };
+
+  socket.onmessage = (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch (err) { return; }
+    if (msg.type === 'welcome') {
+      myRole = msg.player;
+    } else if (msg.type === 'state') {
+      state = msg;
+    }
+  };
+
+  socket.onerror = (e) => {
+    setStatus('Chyba spojení');
+  };
+
+  socket.onclose = () => {
+    state = null;
+    setStatus('Odpojeno – pokouším se znovu připojit…');
+    scheduleReconnect();
+  };
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    reconnectDelay = Math.min(reconnectDelay * 2, 8000);
+    connect();
+  }, reconnectDelay);
+}
 
 function sendKeys() {
-  if (socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify(keys));
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    try { socket.send(JSON.stringify(keys)); } catch (err) { /* ignore */ }
   }
 }
 
@@ -69,54 +121,60 @@ window.addEventListener('keyup', (e) => {
 });
 
 function draw() {
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, W, H);
+  try {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
 
-  // středová čárkovaná čára
-  ctx.strokeStyle = '#fff';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([10, 12]);
-  ctx.beginPath();
-  ctx.moveTo(W / 2, 0);
-  ctx.lineTo(W / 2, H);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  if (state) {
-    // skóre
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 64px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText(state.scores.left, W / 4, 20);
-    ctx.fillText(state.scores.right, (3 * W) / 4, 20);
-
-    // pálky
-    ctx.fillRect(20, state.paddles.left, 10, 80);
-    ctx.fillRect(W - 30, state.paddles.right, 10, 80);
-
-    // míček
+    // středová čárkovaná čára
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 12]);
     ctx.beginPath();
-    ctx.arc(state.ball.x, state.ball.y, 8, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(W / 2, 0);
+    ctx.lineTo(W / 2, H);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
-    // status
-    if (state.status) {
+    if (state) {
+      // skóre
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 64px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(state.scores.left, W / 4, 20);
+      ctx.fillText(state.scores.right, (3 * W) / 4, 20);
+
+      // pálky
+      ctx.fillRect(20, state.paddles.left, 10, 80);
+      ctx.fillRect(W - 30, state.paddles.right, 10, 80);
+
+      // míček
+      ctx.beginPath();
+      ctx.arc(state.ball.x, state.ball.y, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // status
+      if (state.status) {
+        ctx.font = '24px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(state.status, W / 2, H / 2);
+      }
+    } else {
+      ctx.fillStyle = '#fff';
       ctx.font = '24px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(state.status, W / 2, H / 2);
+      ctx.fillText('Připojování…', W / 2, H / 2);
     }
-  } else {
-    ctx.fillStyle = '#fff';
-    ctx.font = '24px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('Připojování...', W / 2, H / 2);
+  } catch (err) {
+    console.error('Draw error:', err);
   }
 
   requestAnimationFrame(draw);
 }
+
+connect();
 draw();
 </script>
 </body>
